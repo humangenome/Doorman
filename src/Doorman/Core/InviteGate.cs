@@ -29,6 +29,12 @@ namespace Doorman.Core
 
         /// <summary>True once the mod has finished letting the player in.</summary>
         public bool JoinFinished;
+
+        /// <summary>Seconds since the whitelist first looked at this connection.</summary>
+        public double WaitedSeconds;
+
+        /// <summary>The mod's own limit for one Steam check (authTimeoutSeconds). Sets the longest wait with or without the check.</summary>
+        public int SteamCheckSeconds;
     }
 
     /// <summary>
@@ -88,9 +94,10 @@ namespace Doorman.Core
 
             if (who.ServerConfirmsIdentity)
             {
-                // Still in the Steam check. The mod ends that itself if it takes too long.
+                // Still in the Steam check. The mod starts its limit again each time the player's game says
+                // hello, so a game that keeps saying it would never be decided: the wait has its own end.
                 // A player who is somehow all the way in with no confirmed ID is not let stay.
-                return who.JoinFinished ? InviteVerdict.TurnAway : InviteVerdict.Wait;
+                return WaitIsOver(who) ? InviteVerdict.TurnAway : InviteVerdict.Wait;
             }
 
             // A server that does not ask Steam: the reported ID is all there is (and a player can fake it).
@@ -99,7 +106,24 @@ namespace Doorman.Core
                 return config.InvitedSteamIds.Contains(who.ReportedSteamId) ? InviteVerdict.Allow : InviteVerdict.TurnAway;
             }
 
-            return who.JoinFinished ? InviteVerdict.TurnAway : InviteVerdict.Wait;
+            // Nothing reported yet. The same end to the wait as above: a connection that never says who it is
+            // is not left open for ever.
+            return WaitIsOver(who) ? InviteVerdict.TurnAway : InviteVerdict.Wait;
+        }
+
+        private static bool WaitIsOver(ConnectionIdentity who)
+        {
+            return who.JoinFinished || who.WaitedSeconds >= LongestWaitSeconds(who.SteamCheckSeconds);
+        }
+
+        /// <summary>
+        /// The longest a connection waits without an ID the whitelist can use, with or without the mod's
+        /// Steam authentication: the mod's limit to begin the Steam check, its limit again to finish it,
+        /// and half a minute over, so a slow honest join is never cut here first.
+        /// </summary>
+        public static double LongestWaitSeconds(int steamCheckSeconds)
+        {
+            return 2d * (steamCheckSeconds > 0 ? System.Math.Min(120, steamCheckSeconds) : 30) + 30d;
         }
 
         /// <summary>

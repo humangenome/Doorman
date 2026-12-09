@@ -38,6 +38,7 @@ namespace Doorman.Core
 
         private readonly Dictionary<string, Entry> _entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
         private readonly HashSet<string> _seen = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, double> _firstLook = new Dictionary<string, double>(StringComparer.Ordinal);
 
         /// <summary>One connection: a client number can come back later, the same number at the same time cannot.</summary>
         public static string Key(int clientId, DateTime connected)
@@ -53,6 +54,7 @@ namespace Doorman.Core
         {
             _entries.Clear();
             _seen.Clear();
+            _firstLook.Clear();
         }
 
         /// <summary>A new look at the connected players starts.</summary>
@@ -68,6 +70,11 @@ namespace Doorman.Core
         public bool NeedsDecision(string key, double now)
         {
             _seen.Add(key);
+            if (!_firstLook.ContainsKey(key))
+            {
+                _firstLook[key] = now;
+            }
+
             if (!_entries.TryGetValue(key, out Entry entry))
             {
                 return true;
@@ -108,16 +115,22 @@ namespace Doorman.Core
             return _entries.TryGetValue(key, out Entry entry) ? entry.Tries : 0;
         }
 
+        /// <summary>Seconds since this connection was first looked at, or zero.</summary>
+        public double Waited(string key, double now)
+        {
+            return _firstLook.TryGetValue(key, out double first) ? Math.Max(0d, now - first) : 0d;
+        }
+
         /// <summary>The look is over: forget every connection it did not see.</summary>
         public void EndRound()
         {
-            if (_entries.Count == 0)
+            if (_firstLook.Count == 0)
             {
                 return;
             }
 
             List<string> gone = null;
-            foreach (string key in _entries.Keys)
+            foreach (string key in _firstLook.Keys)
             {
                 if (!_seen.Contains(key))
                 {
@@ -130,6 +143,7 @@ namespace Doorman.Core
                 foreach (string key in gone)
                 {
                     _entries.Remove(key);
+                    _firstLook.Remove(key);
                 }
             }
         }

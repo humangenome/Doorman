@@ -27,6 +27,7 @@ internal static class Program
     private static int Main()
     {
         Settings();
+        Kept();
         Invites();
         Book();
         Shown();
@@ -126,6 +127,17 @@ internal static class Program
         }
 
         Check("unreadable: null", !AddonConfig.Parse(null).Readable);
+        foreach (string bad in new[]
+        {
+            "{\"invitedOnly\":{\"enabled\":true,\"message\":\"\\uD800\"}}",
+            "{\"invitedOnly\":{\"enabled\":\"\\uDC00\"}}",
+            "{\"invitedOnly\":{\"enabled\":true,\"steamIds\":[\"\\uD800\"]}}",
+        })
+        {
+            AddonConfig half = null;
+            try { half = AddonConfig.Parse(bad); } catch (Exception) { }
+            Check("unreadable, never thrown: half a UTF-16 pair " + bad, half != null && !half.Readable && half.Notes.Count == 1);
+        }
         Check("comments and a trailing comma are tolerated", AddonConfig.Parse("{ /* a note */ \"idleSaver\": {\"enabled\": true,}, }").IdleSaverEnabled);
 
         // same / different, for "settings changed" in the log
@@ -133,6 +145,215 @@ internal static class Program
         Check("different: one more invited", !p.SameAs(AddonConfig.Parse(full.Replace("\"" + Other + "\"", "\"" + Other + "\",\"76561198000000009\""))));
         Check("different: the switch", !p.SameAs(AddonConfig.Parse(full.Replace("\"idleSaver\":{\"enabled\":true", "\"idleSaver\":{\"enabled\":false"))));
         Check("different: nothing to compare with", !p.SameAs(null));
+    }
+
+    // ---- the settings file at start, and Doorman's own copy of the whitelist
+
+    private static bool Same(byte[] a, byte[] b)
+    {
+        if (a == null || b == null || a.Length != b.Length)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < a.Length; i++)
+        {
+            if (a[i] != b[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string First(SettingsLook look)
+    {
+        return look.Lines.Count > 0 ? look.Lines[0].Text : "(no line)";
+    }
+
+    private static void Kept()
+    {
+        string on = "{\"version\":1,\"idleSaver\":{\"enabled\":true,\"frameRate\":10,\"graceSeconds\":15},\"liveFeed\":{\"enabled\":true,\"intervalSeconds\":5},\"invitedOnly\":{\"enabled\":true,\"steamIds\":[\"" + Other + "\",\"" + Invited + "\"]}}";
+        string oneListed = "{\"version\":1,\"invitedOnly\":{\"enabled\":true,\"steamIds\":[\"" + Invited + "\"]}}";
+        DateTime stamp = new DateTime(2026, 11, 23, 9, 0, 0, DateTimeKind.Utc);
+
+        // a good read keeps the copy; a file that can't be read at the next start uses it
+        string folder = Path.Combine(Path.GetTempPath(), "doorman-kept-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            double t = 0d;
+            string settings = Path.Combine(folder, "Doorman.json");
+            string copy = Path.Combine(folder, "Doorman", "whitelist-last-good.json");
+            File.WriteAllText(settings, on);
+            byte[] owner = File.ReadAllBytes(settings);
+
+            SettingsKeeper keeper = new SettingsKeeper(folder, () => t);
+            Check("kept: the copy lives in Doorman's own folder", keeper.CopyPath == copy && keeper.SettingsPath == settings);
+            SettingsLook look = keeper.Look(true);
+            Check("kept: a good read is used", look.Apply && keeper.From == SettingsFrom.File && keeper.FileState == SettingsFileState.Read && keeper.Config.InvitedOnlyEnabled && keeper.Config.IdleSaverEnabled);
+            Check("kept: a good read writes the copy", File.Exists(copy));
+            string copied = File.Exists(copy) ? File.ReadAllText(copy) : "";
+            Check("kept: the copy holds the whitelist switch and list and nothing else", copied == "{\"version\":1,\"invitedOnly\":{\"enabled\":true,\"steamIds\":[\"" + Invited + "\",\"" + Other + "\"]}}", copied);
+            Check("kept: written under a temp name and renamed, nothing left beside it", Directory.GetFiles(Path.Combine(folder, "Doorman")).Length == 1);
+            Check("kept: a good read leaves the owner's file exactly as it is", Same(File.ReadAllBytes(settings), owner));
+            Check("kept: a good read is one plain line in the log", look.Lines.Count == 1 && !look.Lines[0].Warning && look.Lines[0].Text.StartsWith("Settings read: "), First(look));
+            Check("kept: nothing to say every minute after a good read", keeper.WarningDue() == null);
+
+            File.WriteAllText(settings, oneListed);
+            File.SetLastWriteTimeUtc(settings, stamp);
+            look = keeper.Look(false);
+            Check("kept: a later good read updates the copy", File.ReadAllText(copy) == oneListed && look.Lines.Exists(l => l.Text.StartsWith("Settings changed: ")), File.ReadAllText(copy));
+
+            // while running, a file that can't be read keeps what is in use and leaves the copy alone
+            File.WriteAllText(settings, "{\"invitedOnly\":{\"enabled\":tr");
+            File.SetLastWriteTimeUtc(settings, stamp.AddMinutes(1));
+            byte[] broken = File.ReadAllBytes(settings);
+            look = keeper.Look(false);
+            Check("running, broken file: the settings in use stay", !look.Apply && keeper.From == SettingsFrom.File && keeper.FileState == SettingsFileState.Unreadable && keeper.Config.InvitedOnlyEnabled && keeper.Config.InvitedSteamIds.Count == 1);
+            Check("running, broken file: said once", look.Lines.Count == 1 && look.Lines[0].Warning && look.Lines[0].Text.StartsWith("Settings not used: the settings file is not valid JSON. Keeping: "), First(look));
+            Check("running, broken file: the copy is not touched", File.ReadAllText(copy) == oneListed);
+
+            // the next start with that broken file: the whitelist comes from the copy
+            t = 1000d;
+            SettingsKeeper boot = new SettingsKeeper(folder, () => t);
+            look = boot.Look(true);
+            Check("start, broken file, a copy: the whitelist comes from the copy",
+                look.Apply && boot.From == SettingsFrom.LastGood && boot.FileState == SettingsFileState.Unreadable && boot.Config.InvitedOnlyEnabled && boot.Config.InvitedSteamIds.SetEquals(new[] { Invited }));
+            Check("start, broken file, a copy: only the whitelist, everything else at its default",
+                !boot.Config.IdleSaverEnabled && boot.Config.LiveFeedEnabled && boot.Config.InvitedOnlyMessage == AddonConfig.DefaultInvitedOnlyMessage);
+            Check("start, broken file, a copy: one warning that says so",
+                look.Lines.Count == 1 && look.Lines[0].Warning
+                && look.Lines[0].Text == "Settings not used: the settings file is not valid JSON. Until Doorman.json can be read, the whitelist comes from Doorman's copy of the last settings it read: idle saver off, status file ON (every 5s), whitelist ON (1 on the list).", First(look));
+            bool quiet = boot.WarningDue() == null;
+            t = 1061d;
+            Check("start, broken file, a copy: not repeated every minute", quiet && boot.WarningDue() == null);
+            Check("start, broken file, a copy: the owner's file is left exactly as it is", Same(File.ReadAllBytes(settings), broken));
+            Check("start, broken file, a copy: using the copy does not change it", File.ReadAllText(copy) == oneListed);
+            look = boot.Look(false);
+            Check("start, broken file, a copy: the next look changes nothing", !look.Apply && look.Lines.Count == 0 && boot.From == SettingsFrom.LastGood);
+            FeedSnapshot state = new FeedSnapshot { WrittenUtc = stamp, SettingsFile = boot.FileState, SettingsFrom = boot.From };
+            using (JsonDocument doc = JsonDocument.Parse(LiveFeed.ToJson(state)))
+            {
+                JsonElement said = doc.RootElement.GetProperty("settings");
+                Check("start, broken file, a copy: the status file says so", said.GetProperty("file").GetString() == "unreadable" && said.GetProperty("from").GetString() == "lastGood");
+            }
+
+            File.WriteAllText(settings, on);
+            File.SetLastWriteTimeUtc(settings, stamp.AddMinutes(2));
+            look = boot.Look(false);
+            Check("start, fixed later: the file is used from then on",
+                look.Apply && boot.From == SettingsFrom.File && boot.FileState == SettingsFileState.Read && boot.Config.InvitedSteamIds.Count == 2 && boot.Config.IdleSaverEnabled
+                && look.Lines.Exists(l => l.Text.StartsWith("Settings read: ")));
+
+            // a file taken away means the defaults, never the copy
+            File.Delete(settings);
+            look = boot.Look(false);
+            Check("removed: back to the defaults, not the copy",
+                look.Apply && boot.From == SettingsFrom.Defaults && boot.FileState == SettingsFileState.Missing && boot.Config.SameAs(AddonConfig.Defaults())
+                && look.Lines.Exists(l => l.Text.StartsWith("Settings file removed: ")));
+            SettingsKeeper none = new SettingsKeeper(folder, () => t);
+            look = none.Look(true);
+            Check("no file at start: the defaults, even with a copy there",
+                look.Apply && none.From == SettingsFrom.Defaults && none.FileState == SettingsFileState.Missing && none.Config.SameAs(AddonConfig.Defaults()) && none.WarningDue() == null
+                && look.Lines.Count == 1 && !look.Lines[0].Warning && look.Lines[0].Text.StartsWith("No settings file (Doorman.json): "), First(look));
+
+            // a copy saying the whitelist was off: it stays off, from the copy
+            File.WriteAllText(settings, "{\"invitedOnly\":{\"enabled\":false,\"steamIds\":[\"" + Invited + "\"]}}");
+            new SettingsKeeper(folder, () => t).Look(true);
+            File.WriteAllText(settings, "{");
+            SettingsKeeper offCopy = new SettingsKeeper(folder, () => t);
+            offCopy.Look(true);
+            Check("start, broken file, a copy with the whitelist off: off, from the copy", offCopy.From == SettingsFrom.LastGood && !offCopy.Config.InvitedOnlyEnabled && offCopy.WarningDue() == null);
+        }
+        finally
+        {
+            try { Directory.Delete(folder, true); } catch (IOException) { }
+        }
+
+        // no copy: the whitelist stays off, a warning every minute, and the status file says so
+        string bare = Path.Combine(Path.GetTempPath(), "doorman-kept-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(bare);
+        string locked = null;
+        try
+        {
+            double t = 50d;
+            string settings = Path.Combine(bare, "Doorman.json");
+            File.WriteAllText(settings, "{\"invitedOnly\":{\"enabled\":true,\"steamIds\":[\"" + Invited);
+            byte[] broken = File.ReadAllBytes(settings);
+            SettingsKeeper boot = new SettingsKeeper(bare, () => t);
+            SettingsLook look = boot.Look(true);
+            const string Line = "Settings not used: the settings file is not valid JSON. Doorman has no copy of the last settings it read, so the whitelist stays off until Doorman.json can be read.";
+            Check("start, broken file, no copy: the whitelist is off, never on for nobody", look.Apply && !boot.Config.InvitedOnlyEnabled && boot.Config.SameAs(AddonConfig.Defaults()));
+            Check("start, broken file, no copy: the state says the file can't be read and the defaults are used", boot.From == SettingsFrom.Defaults && boot.FileState == SettingsFileState.Unreadable);
+            Check("start, broken file, no copy: a warning at once", look.Lines.Count == 1 && look.Lines[0].Warning && look.Lines[0].Text == Line, First(look));
+            t = 109.9d;
+            bool notYet = boot.WarningDue() == null;
+            t = 110d;
+            string again = boot.WarningDue();
+            t = 110.1d;
+            bool notTwice = boot.WarningDue() == null;
+            t = 170d;
+            string third = boot.WarningDue();
+            Check("start, broken file, no copy: the warning again every minute", notYet && again == Line && notTwice && third == Line, again + " / " + third);
+            Check("start, broken file, no copy: the owner's file is left exactly as it is", Same(File.ReadAllBytes(settings), broken));
+            Check("start, broken file, no copy: a broken file makes no copy", !Directory.Exists(Path.Combine(bare, "Doorman")));
+            FeedSnapshot state = new FeedSnapshot { WrittenUtc = new DateTime(2026, 11, 23, 9, 0, 0, DateTimeKind.Utc), SettingsFile = boot.FileState, SettingsFrom = boot.From };
+            using (JsonDocument doc = JsonDocument.Parse(LiveFeed.ToJson(state)))
+            {
+                JsonElement said = doc.RootElement.GetProperty("settings");
+                Check("start, broken file, no copy: the status file says so for the panel",
+                    said.GetProperty("file").GetString() == "unreadable" && said.GetProperty("from").GetString() == "defaults" && !doc.RootElement.GetProperty("invitedOnly").GetProperty("on").GetBoolean());
+            }
+
+            File.WriteAllText(settings, oneListed);
+            File.SetLastWriteTimeUtc(settings, stamp);
+            look = boot.Look(false);
+            t = 1000d;
+            Check("start, fixed later: used, a copy kept, no more warnings",
+                look.Apply && boot.From == SettingsFrom.File && boot.Config.InvitedOnlyEnabled && File.Exists(boot.CopyPath) && boot.WarningDue() == null);
+
+            // a copy that can't be read is no copy
+            File.WriteAllText(boot.CopyPath, "not json");
+            File.WriteAllText(settings, "");
+            SettingsKeeper badCopy = new SettingsKeeper(bare, () => t);
+            look = badCopy.Look(true);
+            Check("start, empty file, a broken copy: counts as no copy",
+                badCopy.From == SettingsFrom.Defaults && badCopy.FileState == SettingsFileState.Unreadable && !badCopy.Config.InvitedOnlyEnabled
+                && First(look) == "Settings not used: the settings file is empty. Doorman has no copy of the last settings it read, so the whitelist stays off until Doorman.json can be read.", First(look));
+
+            // a file that can't even be opened at start (no read permission) is treated the same way
+            File.WriteAllText(settings, oneListed);
+            new SettingsKeeper(bare, () => t).Look(true);
+            bool blocked = false;
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(settings, UnixFileMode.None);
+                locked = settings;
+                try { File.ReadAllText(settings); } catch (UnauthorizedAccessException) { blocked = true; }
+            }
+
+            // (where permissions can't stop this test's own reads, as root or on Windows, the two checks below pass empty)
+            SettingsKeeper shut = new SettingsKeeper(bare, () => t);
+            look = shut.Look(true);
+            Check("start, file can't be opened, a copy: the whitelist comes from the copy",
+                !blocked || (shut.From == SettingsFrom.LastGood && shut.FileState == SettingsFileState.Unreadable && shut.Config.InvitedOnlyEnabled
+                && First(look).StartsWith("Settings not used: the settings file couldn't be opened (UnauthorizedAccessException: ")), First(look));
+            SettingsLook second = shut.Look(false);
+            SettingsLook thirdLook = shut.Look(false);
+            Check("start, file can't be opened three looks running: a failing step, the copy still in use",
+                !blocked || (second.Failure == null && second.Lines.Count == 0 && thirdLook.Failure is UnauthorizedAccessException && shut.From == SettingsFrom.LastGood));
+        }
+        finally
+        {
+            if (locked != null && !OperatingSystem.IsWindows())
+            {
+                try { File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+
+            try { Directory.Delete(bare, true); } catch (IOException) { }
+        }
     }
 
     // ---- invited players only
@@ -195,11 +416,29 @@ internal static class Program
         Check("on: an invited player whose ID starts 7656120 is let in", InviteGate.Decide(newerOn, new ConnectionIdentity { ConfirmedSteamId = Newer, ReportedSteamId = Newer, ServerConfirmsIdentity = true }) == InviteVerdict.Allow);
         Check("on: a player whose ID starts 7656120 and is not on the list is turned away, not left waiting", InviteGate.Decide(on, new ConnectionIdentity { ConfirmedSteamId = Newer, ReportedSteamId = Newer, ServerConfirmsIdentity = true }) == InviteVerdict.TurnAway);
 
+        // the mod starts its Steam check's limit again on each hello, so the wait has its own end
+        Check("wait: the mod's default gives 90 seconds", InviteGate.LongestWaitSeconds(30) == 90d && InviteGate.LongestWaitSeconds(0) == 90d);
+        Check("wait: a 60 second check gives 150, and it never passes 270", InviteGate.LongestWaitSeconds(60) == 150d && InviteGate.LongestWaitSeconds(100000) == 270d);
+        Check("wait: just inside is still waiting", InviteGate.Decide(on, new ConnectionIdentity { ServerConfirmsIdentity = true, SteamCheckSeconds = 60, WaitedSeconds = 149.9d }) == InviteVerdict.Wait);
+        Check("wait: at the end, unconfirmed is turned away, whatever ID it claims", InviteGate.Decide(on, new ConnectionIdentity { ReportedSteamId = Invited, ServerConfirmsIdentity = true, SteamCheckSeconds = 60, WaitedSeconds = 150d }) == InviteVerdict.TurnAway);
+        Check("wait: Steam's yes counts however late", InviteGate.Decide(on, new ConnectionIdentity { ConfirmedSteamId = Invited, ServerConfirmsIdentity = true, SteamCheckSeconds = 60, WaitedSeconds = 900d }) == InviteVerdict.Allow);
+
         // switched on, a server that does not ask Steam: the reported ID is all there is
         Check("no Steam check: reported and invited", InviteGate.Decide(on, new ConnectionIdentity { ReportedSteamId = Invited }) == InviteVerdict.Allow);
         Check("no Steam check: reported and not invited", InviteGate.Decide(on, new ConnectionIdentity { ReportedSteamId = Other }) == InviteVerdict.TurnAway);
         Check("no Steam check: nothing reported yet", InviteGate.Decide(on, new ConnectionIdentity()) == InviteVerdict.Wait);
         Check("no Steam check: in with nothing reported", InviteGate.Decide(on, new ConnectionIdentity { JoinFinished = true }) == InviteVerdict.TurnAway);
+
+        // without the Steam check the wait has the same end: a connection that never reports an ID is not left open
+        Check("no Steam check: nothing reported, just inside the wait is still waiting", InviteGate.Decide(on, new ConnectionIdentity { SteamCheckSeconds = 30, WaitedSeconds = 89.9d }) == InviteVerdict.Wait);
+        Check("no Steam check: nothing reported by the end of the wait is turned away", InviteGate.Decide(on, new ConnectionIdentity { SteamCheckSeconds = 30, WaitedSeconds = 90d }) == InviteVerdict.TurnAway);
+        Check("no Steam check: the same end as with the Steam check, whatever the mod's limit",
+            InviteGate.Decide(on, new ConnectionIdentity { SteamCheckSeconds = 60, WaitedSeconds = 149.9d }) == InviteVerdict.Wait
+            && InviteGate.Decide(on, new ConnectionIdentity { SteamCheckSeconds = 60, WaitedSeconds = 150d }) == InviteVerdict.TurnAway
+            && InviteGate.Decide(on, new ConnectionIdentity { WaitedSeconds = 90d }) == InviteVerdict.TurnAway);
+        Check("no Steam check: a report that is no Steam ID is nothing reported", InviteGate.Decide(on, new ConnectionIdentity { ReportedSteamId = "ghost_host", SteamCheckSeconds = 30, WaitedSeconds = 90d }) == InviteVerdict.TurnAway);
+        Check("no Steam check: an invited ID reported late is still let in", InviteGate.Decide(on, new ConnectionIdentity { ReportedSteamId = Invited, SteamCheckSeconds = 30, WaitedSeconds = 900d }) == InviteVerdict.Allow);
+        Check("no Steam check: switched off, nobody is turned away however long", InviteGate.Decide(off, new ConnectionIdentity { SteamCheckSeconds = 30, WaitedSeconds = 900d }) == InviteVerdict.Allow);
     }
 
     // ---- one decision per connection, and nobody not on the list stays
@@ -292,6 +531,47 @@ internal static class Program
         string again = InviteBook.Key(1, when.AddMinutes(5));
         book.BeginRound();
         Check("again: the same number on a new connection needs a decision", book.NeedsDecision(again, 41d));
+        book.EndRound();
+
+        // the wait is counted from the first look, across looks, and forgotten with the connection
+        book = new InviteBook();
+        book.BeginRound();
+        book.NeedsDecision(a, 100d);
+        book.Record(a, InviteVerdict.Wait, 100d);
+        book.EndRound();
+        book.BeginRound();
+        book.NeedsDecision(a, 190d);
+        Check("wait: counted from the first look", book.Waited(a, 190d) == 90d);
+        book.EndRound();
+        book.BeginRound();
+        book.EndRound();
+        Check("wait: forgotten with the connection", book.Waited(a, 200d) == 0d);
+
+        // without the Steam check, a connection that never reports an ID: left alone for the wait, then disconnected
+        AddonConfig gate = InvitedOnly(true);
+        book = new InviteBook();
+        string silent = InviteBook.Key(3, when);
+        bool leftAlone = true;
+        for (double t = 500d; t < 590d; t += 0.25d)
+        {
+            book.BeginRound();
+            if (book.NeedsDecision(silent, t)
+                && book.Record(silent, InviteGate.Decide(gate, new ConnectionIdentity { SteamCheckSeconds = 30, WaitedSeconds = book.Waited(silent, t) }), t) != InviteAction.Nothing)
+            {
+                leftAlone = false;
+            }
+
+            book.EndRound();
+        }
+
+        Check("no Steam check, no ID: left alone for the 90 seconds of the wait", leftAlone);
+        book.BeginRound();
+        book.NeedsDecision(silent, 590d);
+        Check("no Steam check, no ID: at 90 seconds told and disconnected", book.Record(silent, InviteGate.Decide(gate, new ConnectionIdentity { SteamCheckSeconds = 30, WaitedSeconds = book.Waited(silent, 590d) }), 590d) == InviteAction.TellAndDisconnect);
+        book.EndRound();
+        book.BeginRound();
+        Check("no Steam check, no ID: still there 3 seconds later, closed directly",
+            book.NeedsDecision(silent, 593d) && book.Record(silent, InviteGate.Decide(gate, new ConnectionIdentity { SteamCheckSeconds = 30, WaitedSeconds = book.Waited(silent, 593d) }), 593d) == InviteAction.DisconnectNow);
         book.EndRound();
 
         // an empty round after nothing, and the switch going off
@@ -475,7 +755,8 @@ internal static class Program
             + "\"lastSave\":{\"files\":\"2026-10-09T19:27:05Z\",\"reported\":null},"
             + "\"playerCount\":0,\"maxPlayers\":16,\"players\":[],"
             + "\"frameRate\":{\"idleSaver\":true,\"idleNow\":true,\"idleLimit\":10,\"normalLimit\":60,\"measured\":10},"
-            + "\"invitedOnly\":{\"on\":false,\"checking\":false,\"listed\":0}}";
+            + "\"invitedOnly\":{\"on\":false,\"checking\":false,\"listed\":0},"
+            + "\"settings\":{\"file\":\"read\",\"from\":\"file\"}}";
         Check("feed: nobody connected, exact text", json == expected, json);
 
         FeedSnapshot two = new FeedSnapshot { AddonVersion = "1.0.0", WrittenUtc = written, MaxPlayers = 16, NormalFrameRate = 60, IdleFrameRate = 10, InvitedOnlyOn = true, InvitedCount = 3 };
@@ -516,6 +797,16 @@ internal static class Program
         using (JsonDocument doc = JsonDocument.Parse(LiveFeed.ToJson(two)))
         {
             Check("feed: switched off is never checking, whatever the step last did", !doc.RootElement.GetProperty("invitedOnly").GetProperty("checking").GetBoolean());
+        }
+
+        FeedSnapshot longNames = new FeedSnapshot { WrittenUtc = written };
+        longNames.Players.Add(new FeedPlayer { Name = new string('a', 300000), ConnectedUtc = written });
+        longNames.Players.Add(new FeedPlayer { Name = new string('b', 63) + "\U0001F600" + "c", ConnectedUtc = written });
+        using (JsonDocument doc = JsonDocument.Parse(LiveFeed.ToJson(longNames)))
+        {
+            JsonElement named = doc.RootElement.GetProperty("players");
+            Check("feed: a name of any length is cut to 64", named[0].GetProperty("name").GetString() == new string('a', 64));
+            Check("feed: the cut never splits a two-part character", named[1].GetProperty("name").GetString() == new string('b', 63));
         }
 
         Check("feed: one line, no growth with time", !json.Contains("\n") && LiveFeed.ToJson(empty).Length == json.Length);

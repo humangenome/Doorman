@@ -54,11 +54,45 @@ namespace Doorman.Core
             return new AddonConfig();
         }
 
+        /// <summary>The defaults, with only the whitelist switch and list taken from <paramref name="source"/>.</summary>
+        public static AddonConfig WhitelistFrom(AddonConfig source)
+        {
+            AddonConfig config = new AddonConfig();
+            if (source != null)
+            {
+                config.InvitedOnlyEnabled = source.InvitedOnlyEnabled;
+                foreach (string id in source.InvitedSteamIds)
+                {
+                    if (InviteGate.IsSteamId64(id) && config.InvitedSteamIds.Count < MaxInvited)
+                    {
+                        config.InvitedSteamIds.Add(id);
+                    }
+                }
+            }
+
+            return config;
+        }
+
         /// <summary>
         /// Reads the settings text. Never throws. Text that is not JSON gives the defaults with
         /// <see cref="Readable"/> false, so a caller that already has good settings can keep them.
         /// </summary>
         public static AddonConfig Parse(string json)
+        {
+            try
+            {
+                return ParseText(json);
+            }
+            catch (InvalidOperationException)
+            {
+                // half of a UTF-16 pair written as an escape ("\uD800"): it parses, then throws when it is read
+                AddonConfig unreadable = new AddonConfig { Readable = false };
+                unreadable.Notes.Add("the settings file is not valid JSON");
+                return unreadable;
+            }
+        }
+
+        private static AddonConfig ParseText(string json)
         {
             AddonConfig config = new AddonConfig();
             if (string.IsNullOrWhiteSpace(json))

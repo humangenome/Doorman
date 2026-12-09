@@ -64,11 +64,20 @@ namespace Doorman.Core
         public bool InvitedChecking;
 
         public int InvitedCount;
+
+        /// <summary>What the last look at Doorman.json found.</summary>
+        public SettingsFileState SettingsFile = SettingsFileState.Read;
+
+        /// <summary>Where the settings in use came from.</summary>
+        public SettingsFrom SettingsFrom = SettingsFrom.File;
     }
 
     public static class LiveFeed
     {
         public const int FormatVersion = 1;
+
+        /// <summary>The longest player name written. The player's own game picks it and it could be any length.</summary>
+        public const int MaxNameLength = 64;
 
         /// <summary>The feed file's text. Small, one object, no growth: each write replaces the last.</summary>
         public static string ToJson(FeedSnapshot s)
@@ -116,7 +125,7 @@ namespace Doorman.Core
                         foreach (FeedPlayer p in s.Players)
                         {
                             w.WriteStartObject();
-                            w.WriteString("name", p.Name ?? string.Empty);
+                            w.WriteString("name", ShortName(p.Name));
                             w.WriteString("steamId", p.SteamId ?? string.Empty);
                             w.WriteString("connected", Iso(p.ConnectedUtc));
                             w.WriteNumber("seconds", Math.Max(0L, (long)(s.WrittenUtc - p.ConnectedUtc).TotalSeconds));
@@ -158,6 +167,12 @@ namespace Doorman.Core
                     w.WriteBoolean("on", s.InvitedOnlyOn);
                     w.WriteBoolean("checking", s.InvitedOnlyOn && s.InvitedChecking);
                     w.WriteNumber("listed", s.InvitedCount);
+                    w.WriteEndObject();
+
+                    // so a panel can say when the settings file can't be read, and what is used instead
+                    w.WriteStartObject("settings");
+                    w.WriteString("file", FileWord(s.SettingsFile));
+                    w.WriteString("from", FromWord(s.SettingsFrom));
                     w.WriteEndObject();
 
                     w.WriteEndObject();
@@ -234,6 +249,34 @@ namespace Doorman.Core
             }
         }
 
+        /// <summary>"read", "missing" or "unreadable".</summary>
+        public static string FileWord(SettingsFileState state)
+        {
+            switch (state)
+            {
+                case SettingsFileState.Read:
+                    return "read";
+                case SettingsFileState.Missing:
+                    return "missing";
+                default:
+                    return "unreadable";
+            }
+        }
+
+        /// <summary>"file", "defaults" or "lastGood".</summary>
+        public static string FromWord(SettingsFrom from)
+        {
+            switch (from)
+            {
+                case SettingsFrom.File:
+                    return "file";
+                case SettingsFrom.LastGood:
+                    return "lastGood";
+                default:
+                    return "defaults";
+            }
+        }
+
         private static void WriteTime(Utf8JsonWriter w, string name, DateTime? value)
         {
             if (value.HasValue)
@@ -254,6 +297,22 @@ namespace Doorman.Core
         private static long ToUnix(DateTime utc)
         {
             return new DateTimeOffset(utc.ToUniversalTime()).ToUnixTimeSeconds();
+        }
+
+        private static string ShortName(string name)
+        {
+            if (name == null)
+            {
+                return string.Empty;
+            }
+
+            if (name.Length <= MaxNameLength)
+            {
+                return name;
+            }
+
+            // never half of a two-part character
+            return name.Substring(0, char.IsHighSurrogate(name[MaxNameLength - 1]) ? MaxNameLength - 1 : MaxNameLength);
         }
 
         private static bool IsFinite(float value)

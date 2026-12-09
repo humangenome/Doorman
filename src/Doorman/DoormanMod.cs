@@ -30,9 +30,8 @@ namespace Doorman
     /// </summary>
     public sealed class DoormanMod : ServerMelonModBase
     {
-        public const string Version = "1.0.5";
+        public const string Version = "1.0.6";
 
-        private const string SettingsFileName = "Doorman.json";
         private const string FeedFileName = "Doorman.live.json";
 
         // the feed says invited players only is checking while the check has run this recently
@@ -53,10 +52,8 @@ namespace Doorman
         private StepHealth _feedStep;
         private StepHealth _feedFileStep;
         private AddonConfig _config = AddonConfig.Defaults();
-        private string _settingsPath;
+        private SettingsKeeper _settings;
         private string _feedPath;
-        private DateTime _settingsStamp = DateTime.MinValue;
-        private long _settingsLength = -1;
 
         private bool _ready;
         private bool _connectionHooked;
@@ -75,6 +72,7 @@ namespace Doorman
         private long _framesSinceFeed;
         private int _feedWriting;
         private int _feedFailures;
+        private volatile bool _feedWanted = true; // on unless the file switches it off
 
         public override void OnInitializeMelon()
         {
@@ -85,7 +83,7 @@ namespace Doorman
             _inviteStep = new StepHealth("whitelist check", now);
             _feedStep = new StepHealth("status file", now);
             _feedFileStep = new StepHealth("writing the status file", now);
-            _settingsPath = Path.Combine(MelonEnvironment.UserDataDirectory, SettingsFileName);
+            _settings = new SettingsKeeper(MelonEnvironment.UserDataDirectory, now);
             _feedPath = Path.Combine(MelonEnvironment.UserDataDirectory, FeedFileName);
             LoadSettings(true);
         }
@@ -155,6 +153,19 @@ namespace Doorman
                 catch (Exception ex)
                 {
                     Report(_settingsStep, _settingsStep.Failed(ex), true);
+                }
+
+                // the whitelist is off because the file has not been readable since the start: said every minute
+                try
+                {
+                    string due = _settings.WarningDue();
+                    if (due != null)
+                    {
+                        LoggerInstance.Warning(due);
+                    }
+                }
+                catch (Exception)
+                {
                 }
             }
 
@@ -291,96 +302,38 @@ namespace Doorman
 
         // ---- settings
 
+        // Doorman.json is read, never written (SettingsKeeper). What a look found goes to the log; a file
+        // that can't be read several looks running is a failing step with its own line.
         private void LoadSettings(bool first)
         {
-            DateTime stamp;
-            long length;
-            try
+            SettingsLook look = _settings.Look(first);
+            foreach (SettingsLine line in look.Lines)
             {
-                FileInfo info = new FileInfo(_settingsPath);
-                if (!info.Exists)
+                if (line.Warning)
                 {
-                    if (first)
-                    {
-                        LoggerInstance.Msg("No settings file (" + SettingsFileName + "): " + _config.Describe() + ".");
-                        ApplySettings();
-                    }
-                    else if (_settingsLength != -1)
-                    {
-                        // the file was taken away while running: back to the safe defaults
-                        _settingsLength = -1;
-                        _settingsStamp = DateTime.MinValue;
-                        _config = AddonConfig.Defaults();
-                        ApplySettings();
-                        LoggerInstance.Msg("Settings file removed: " + _config.Describe() + ".");
-                    }
-
-                    return;
+                    LoggerInstance.Warning(line.Text);
                 }
-
-                stamp = info.LastWriteTimeUtc;
-                length = info.Length;
-            }
-            catch (IOException)
-            {
-                return;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return;
-            }
-
-            if (!first && stamp == _settingsStamp && length == _settingsLength)
-            {
-                return;
-            }
-
-            string text;
-            try
-            {
-                text = File.ReadAllText(_settingsPath);
-            }
-            catch (IOException)
-            {
-                // being replaced right now: read it on the next look
-                return;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return;
-            }
-
-            _settingsStamp = stamp;
-            _settingsLength = length;
-
-            AddonConfig parsed = AddonConfig.Parse(text);
-            if (!parsed.Readable)
-            {
-                LoggerInstance.Warning("Settings not used: " + string.Join("; ", parsed.Notes) + ". Keeping: " + _config.Describe() + ".");
-                if (first)
+                else
                 {
-                    ApplySettings();
+                    LoggerInstance.Msg(line.Text);
                 }
-
-                return;
             }
 
-            bool changed = first || !parsed.SameAs(_config);
-            _config = parsed;
-            ApplySettings();
-            foreach (string note in parsed.Notes)
+            if (look.Apply)
             {
-                LoggerInstance.Warning("Settings: " + note + ".");
+                _config = _settings.Config;
+                ApplySettings();
             }
 
-            if (changed)
+            if (look.Failure != null)
             {
-                LoggerInstance.Msg((first ? "Settings read: " : "Settings changed: ") + _config.Describe() + ".");
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(look.Failure).Throw();
             }
         }
 
         private void ApplySettings()
         {
+            _feedWanted = _config.LiveFeedEnabled;
             _idle.Configure(_config.IdleSaverEnabled, _config.IdleFrameRate, _config.IdleGraceSeconds);
             if (_config.IdleSaverEnabled && _ready && !_connectionHooked)
             {
@@ -549,48 +502,68 @@ namespace Doorman
             }
 
             _inviteBook.BeginRound();
+            Exception failed = null;
             for (int i = 0; i < connected.Count; i++)
             {
-                ConnectedPlayerInfo player = connected[i];
-                if (player == null)
+                try
                 {
-                    continue;
+                    CheckOne(players, connected[i], serverConfirms, now);
                 }
-
-                string key = InviteBook.Key(player.ClientId, player.ConnectTime);
-                if (!_inviteBook.NeedsDecision(key, now))
+                catch (Exception ex)
                 {
-                    continue;
-                }
-
-                ConnectionIdentity who = Identity(player, serverConfirms);
-                InviteAction action = _inviteBook.Record(key, InviteGate.Decide(_config, who), now);
-                if (action == InviteAction.TellAndDisconnect)
-                {
-                    if (players.NotifyAndDisconnectPlayer(player, "Not on the whitelist", _config.InvitedOnlyMessage))
-                    {
-                        LoggerInstance.Msg("Whitelist: turned away " + DescribeForLog(player, who) + ", not on the whitelist.");
-                    }
-                    else
-                    {
-                        // the mod could not send its message or start its timer: they still do not stay
-                        LoggerInstance.Warning("Whitelist: couldn't send the message to " + DescribeForLog(player, who) + ", so they were disconnected without it.");
-                        CloseConnection(player);
-                    }
-                }
-                else if (action == InviteAction.DisconnectNow)
-                {
-                    if (_inviteBook.Tries(key) == 2)
-                    {
-                        LoggerInstance.Warning("Whitelist: " + DescribeForLog(player, who) + " was still connected " + InviteBook.RetrySeconds + " seconds after being turned away, so they were disconnected.");
-                    }
-
-                    CloseConnection(player);
+                    // one connection that can't be read never leaves the ones after it unchecked
+                    failed = failed ?? ex;
                 }
             }
 
             _inviteBook.EndRound();
+            if (failed != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed).Throw();
+            }
+
             return true;
+        }
+
+        private void CheckOne(PlayerManager players, ConnectedPlayerInfo player, bool serverConfirms, double now)
+        {
+            if (player == null)
+            {
+                return;
+            }
+
+            string key = InviteBook.Key(player.ClientId, player.ConnectTime);
+            if (!_inviteBook.NeedsDecision(key, now))
+            {
+                return;
+            }
+
+            ConnectionIdentity who = Identity(player, serverConfirms);
+            who.WaitedSeconds = _inviteBook.Waited(key, now);
+            who.SteamCheckSeconds = ServerConfig.Instance?.AuthTimeoutSeconds ?? 0;
+            InviteAction action = _inviteBook.Record(key, InviteGate.Decide(_config, who), now);
+            if (action == InviteAction.TellAndDisconnect)
+            {
+                if (players.NotifyAndDisconnectPlayer(player, "Not on the whitelist", _config.InvitedOnlyMessage))
+                {
+                    LoggerInstance.Msg("Whitelist: turned away " + DescribeForLog(player, who) + ", not on the whitelist.");
+                }
+                else
+                {
+                    // the mod could not send its message or start its timer: they still do not stay
+                    LoggerInstance.Warning("Whitelist: couldn't send the message to " + DescribeForLog(player, who) + ", so they were disconnected without it.");
+                    CloseConnection(player);
+                }
+            }
+            else if (action == InviteAction.DisconnectNow)
+            {
+                if (_inviteBook.Tries(key) == 2)
+                {
+                    LoggerInstance.Warning("Whitelist: " + DescribeForLog(player, who) + " was still connected " + InviteBook.RetrySeconds + " seconds after being turned away, so they were disconnected.");
+                }
+
+                CloseConnection(player);
+            }
         }
 
         // A server the mod's settings cannot be read for counts as one that asks Steam: nobody is taken at their own word.
@@ -642,7 +615,9 @@ namespace Doorman
                 IdleFrameRate = _config.IdleFrameRate,
                 InvitedOnlyOn = _config.InvitedOnlyEnabled,
                 InvitedChecking = _config.InvitedOnlyEnabled && _inviteStep.WorkedWithin(InviteCheckingWindowSeconds),
-                InvitedCount = _config.InvitedSteamIds.Count
+                InvitedCount = _config.InvitedSteamIds.Count,
+                SettingsFile = _settings.FileState,
+                SettingsFrom = _settings.From
             };
 
             if (_lastFeedAt >= 0d && now > _lastFeedAt)
@@ -742,6 +717,11 @@ namespace Doorman
                     if (LiveFeed.WriteAtomic(feedPath, LiveFeed.ToJson(snapshot)))
                     {
                         Interlocked.Exchange(ref _feedFailures, 0);
+                        if (!_feedWanted)
+                        {
+                            // switched off while this write was queued: it must not leave a file looking alive
+                            File.Delete(feedPath);
+                        }
                     }
                     else
                     {
