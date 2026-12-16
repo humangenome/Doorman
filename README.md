@@ -27,7 +27,7 @@ Each one has its own switch in the settings file. Doorman never gives items or c
 
 ### Whitelist
 
-Off until you turn it on. A player whose Steam ID isn't on the whitelist is disconnected and sees "Not on the whitelist" with a message you can set. The default message is "Ask the server owner to add your Steam ID to the whitelist."
+Off until you turn it on ([how](#turn-on-the-whitelist)). A player whose Steam ID isn't on the whitelist is disconnected and sees "Not on the whitelist" with a message you can set. The default message is "Ask the server owner to add your Steam ID to the whitelist."
 
 Only the ID that Steam confirmed counts, never the one the player's own game reports. That needs the mod's Steam authentication, which is on unless you changed it in `server_config.toml`:
 
@@ -37,6 +37,8 @@ authProvider = "SteamGameServer"
 ```
 
 Without it, the only ID is the one the player's own game reports, and a player can fake that. Doorman warns about this in the log.
+
+A player whose Steam ID never gets confirmed is turned away too, after 90 seconds with the mod's default settings.
 
 Taking a player off the whitelist doesn't remove them while they're on. They're turned away the next time they join. A player who is still connected 3 seconds after being turned away is disconnected.
 
@@ -88,9 +90,9 @@ That's one player connected and on the whitelist. With nobody connected, `player
 
 ### Install on your server
 
-You need a Schedule I dedicated server on S1DedicatedServers **1.1.7**, the IL2CPP server build, with MelonLoader 0.7.2, on Schedule I **0.4.7f12**. Doorman is built for one game version and one mod release. After either one updates, rebuild it (see [Building](#building)).
+You need a Schedule I dedicated server on S1DedicatedServers **1.1.7**, the IL2CPP server build, with MelonLoader 0.7.2, on Schedule I **0.4.7f12**. Don't have one yet? Start with the [S1DedicatedServers quick start](https://docs.s1servers.com/). Doorman is built for one game version and one mod release. After either one updates, wait for a new Doorman release or [build it yourself](#building).
 
-1. Download `Doorman-v<version>.zip` from the [latest release](https://github.com/HumanGenome/Doorman/releases/latest), or build it.
+1. Download `Doorman-v<version>.zip` from the [latest release](https://github.com/HumanGenome/Doorman/releases/latest).
 2. Copy `Mods/Doorman.dll` into the server's `Mods` folder, next to `DedicatedServerMod_Il2cpp_Server.dll`. `Doorman-LICENSE.txt` can go beside it.
 3. Restart the server. The log (`MelonLoader\Latest.log`) shows, after the mod's `DEDICATED SERVER READY` line:
 
@@ -98,11 +100,26 @@ You need a Schedule I dedicated server on S1DedicatedServers **1.1.7**, the IL2C
    [Doorman] Ready. idle saver off, status file ON (every 5s), whitelist off.
    ```
 
-To remove it, delete `Mods\Doorman.dll` and restart. `UserData\Doorman.json`, `UserData\Doorman.live.json` and the `UserData\Doorman` folder can go too.
+The status file is on from the start. The whitelist and the lower CPU use stay off until you turn them on in the settings file.
+
+### Turn on the whitelist
+
+1. Open Notepad and paste this. Put in your own 17-digit Steam ID (SteamID64) and each player's, in quotes:
+
+   ```json
+   {"invitedOnly":{"enabled":true,"steamIds":["PLAYER-1-STEAM-ID","PLAYER-2-STEAM-ID"]}}
+   ```
+
+2. Save it as `Doorman.json` in the server's `UserData` folder, with **Save as type** set to **All files**.
+3. Doorman reads it within 5 seconds, no restart needed. The log shows `whitelist ON (2 on the list)`, with your own number. If it shows 0, no ID was right and nobody can join. Players who are on right now and not on the list are disconnected.
+
+### Remove it
+
+Delete `Mods\Doorman.dll` and restart. `UserData\Doorman.json`, `UserData\Doorman.live.json` and the `UserData\Doorman` folder can go too.
 
 ## Settings
 
-`UserData\Doorman.json` in the server folder. Doorman reads it at start and again within 5 seconds of any change, so a change applies without a restart. With no file, the idle saver and the whitelist are off and the status file is on. Doorman never writes to this file.
+The settings file is `UserData\Doorman.json` in the server folder. Doorman doesn't make it, so create it the first time you change a setting. Doorman reads it at start and again within 5 seconds of any change, so a change applies without a restart. With no file, the idle saver and the whitelist are off and the status file is on. Doorman never writes to this file.
 
 If the file can't be read, for example because it isn't valid JSON, Doorman keeps the settings it already uses and says why in the log. Each time it reads the file, Doorman keeps a copy of the whitelist switch and list in `UserData\Doorman\whitelist-last-good.json`. If the file can't be read when the server starts, the whitelist comes from that copy. With no copy, the whitelist stays off and the log says so every minute.
 
