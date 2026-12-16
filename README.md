@@ -65,7 +65,7 @@ On unless you turn it off. Every 5 seconds (you can set another interval) Doorma
  "clock":{"available":true,"day":1,"hour":7,"minute":0,"time":"07:00"},
  "lastSave":{"files":"2026-10-09T18:35:58Z","reported":null},
  "playerCount":1,"maxPlayers":16,
- "players":[{"name":"Player","steamId":"76561198000000001","connected":"2026-10-09T18:36:33Z","seconds":95,"joined":true,"x":-12.3,"z":45.7}],
+ "players":[{"name":"Player","steamId":"7656119XXXXXXXXXX","connected":"2026-10-09T18:36:33Z","seconds":95,"joined":true,"x":-12.3,"z":45.7}],
  "frameRate":{"idleSaver":true,"idleNow":false,"idleLimit":10,"normalLimit":60,"measured":59.9},
  "invitedOnly":{"on":true,"checking":true,"listed":1},
  "settings":{"file":"read","from":"file"}}
@@ -109,7 +109,7 @@ If the file can't be read, for example because it isn't valid JSON, Doorman keep
 ```json
 {"idleSaver":{"enabled":true,"frameRate":10,"graceSeconds":15},
  "liveFeed":{"enabled":true,"intervalSeconds":5},
- "invitedOnly":{"enabled":false,"steamIds":["76561198000000001"],"message":"Private server."}}
+ "invitedOnly":{"enabled":false,"steamIds":["PLAYER-1-STEAM-ID"],"message":"Private server."}}
 ```
 
 | Setting | Default and limits |
