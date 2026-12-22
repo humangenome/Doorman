@@ -90,7 +90,7 @@ That's one player connected and on the whitelist. With nobody connected, `player
 
 ### Install on your server
 
-You need a Schedule I dedicated server on S1DedicatedServers **1.1.7**, the IL2CPP server build, with MelonLoader 0.7.2, on Schedule I **0.4.7f12**. Don't have one yet? Start with the [S1DedicatedServers quick start](https://docs.s1servers.com/). Doorman is built for one game version and one mod release. After either one updates, wait for a new Doorman release or [build it yourself](#building).
+You need a Schedule I dedicated server on S1DedicatedServers **1.1.7**, the IL2CPP server build, with MelonLoader 0.7.2, on Schedule I **0.4.7f12**. Don't have one yet? Start with the [S1DedicatedServers quick start](https://docs.s1servers.com/). Doorman is built for one game version and one mod release. After either one updates, wait for a new Doorman release or [build it yourself](#building). Until then the whitelist may not work, and anyone could join.
 
 1. Download `Doorman-v<version>.zip` from the [latest release](https://github.com/HumanGenome/Doorman/releases/latest).
 2. Copy `Mods/Doorman.dll` into the server's `Mods` folder, next to `DedicatedServerMod_Il2cpp_Server.dll`. `Doorman-LICENSE.txt` can go beside it.
@@ -115,7 +115,7 @@ The status file is on from the start. The whitelist and the lower CPU use stay o
 
 ### Remove it
 
-Delete `Mods\Doorman.dll` and restart. `UserData\Doorman.json`, `UserData\Doorman.live.json` and the `UserData\Doorman` folder can go too.
+Delete `Mods\Doorman.dll` and restart. Without Doorman there is no whitelist: anyone with the server's address can join. `UserData\Doorman.json`, `UserData\Doorman.live.json` and the `UserData\Doorman` folder can go too.
 
 ## Settings
 
