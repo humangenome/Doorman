@@ -1,9 +1,15 @@
-# Doorman
+<p align="center">
+  <img src="docs/img/doorman-logo.png" alt="Doorman" width="440">
+</p>
+
+<div align="center">
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Needs](https://img.shields.io/badge/Needs-S1DedicatedServers_1.1.7-f3efc4.svg)](https://github.com/ifBars/S1DedicatedServers)
 [![Game](https://img.shields.io/badge/Game-Schedule_I-8fd06a.svg)](https://store.steampowered.com/app/3164500/)
 [![Players install](https://img.shields.io/badge/Players_install-nothing_extra-brightgreen.svg)](#features)
+
+</div>
 
 On S1DedicatedServers 1.1.7, anyone who has a Schedule I dedicated server's address can join it: the mod doesn't check the server password when a player joins. An empty server also runs at full speed all day. Doorman adds a whitelist that goes by the Steam ID Steam confirmed, lowers CPU use while the server is empty, and writes a status file your own tools can read. It runs on the server only, so players install nothing.
 
