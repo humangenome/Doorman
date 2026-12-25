@@ -30,7 +30,7 @@ namespace Doorman
     /// </summary>
     public sealed class DoormanMod : ServerMelonModBase
     {
-        public const string Version = "1.0.6";
+        public const string Version = "1.0.7";
 
         private const string FeedFileName = "Doorman.live.json";
 

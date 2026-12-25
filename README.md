@@ -5,13 +5,13 @@
 <div align="center">
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Needs](https://img.shields.io/badge/Needs-S1DedicatedServers_1.1.7-f3efc4.svg)](https://github.com/ifBars/S1DedicatedServers)
+[![Needs](https://img.shields.io/badge/Needs-S1DedicatedServers_1.1.8-f3efc4.svg)](https://github.com/ifBars/S1DedicatedServers)
 [![Game](https://img.shields.io/badge/Game-Schedule_I-8fd06a.svg)](https://store.steampowered.com/app/3164500/)
 [![Players install](https://img.shields.io/badge/Players_install-nothing_extra-brightgreen.svg)](#features)
 
 </div>
 
-On S1DedicatedServers 1.1.7, anyone who has a Schedule I dedicated server's address can join it: the mod doesn't check the server password when a player joins. An empty server also runs at full speed all day. Doorman adds a whitelist that goes by the Steam ID Steam confirmed, lowers CPU use while the server is empty, and writes a status file your own tools can read. It runs on the server only, so players install nothing.
+On S1DedicatedServers 1.1.8, anyone who has a Schedule I dedicated server's address can join it: the mod doesn't check the server password when a player joins. An empty server also runs at full speed all day. Doorman adds a whitelist that goes by the Steam ID Steam confirmed, lowers CPU use while the server is empty, and writes a status file your own tools can read. It runs on the server only, so players install nothing.
 
 _Doorman is a community project and is not affiliated with or endorsed by TVGS, the developers of Schedule I._
 
@@ -68,7 +68,7 @@ The details: [How the idle saver works](docs/how-it-works.md).
 On unless you turn it off. Every 5 seconds (you can set another interval) Doorman rewrites `UserData\Doorman.live.json`, one line of JSON: the in-game day and time, the last save time, and each connected player's name, Steam ID, time connected and position on the map (x, z). It opens no port, and each write replaces the file. If its `written` time is older than about three intervals, treat the server as not running.
 
 ```json
-{"format":1,"addon":"1.0.6","written":"2026-10-09T18:38:08Z","writtenUnix":1791571088,
+{"format":1,"addon":"1.0.7","written":"2026-10-09T18:38:08Z","writtenUnix":1791571088,
  "ready":"2026-10-09T18:36:17Z",
  "clock":{"available":true,"day":1,"hour":7,"minute":0,"time":"07:00"},
  "lastSave":{"files":"2026-10-09T18:35:58Z","reported":null},
@@ -96,7 +96,7 @@ That's one player connected and on the whitelist. With nobody connected, `player
 
 ### Install on your server
 
-You need a Schedule I dedicated server on S1DedicatedServers **1.1.7**, the IL2CPP server build, with MelonLoader 0.7.2, on Schedule I **0.4.7f12**. Don't have one yet? Start with the [S1DedicatedServers quick start](https://docs.s1servers.com/). Doorman is built for one game version and one mod release. After either one updates, wait for a new Doorman release or [build it yourself](#building). Until then the whitelist may not work, and anyone could join.
+You need a Schedule I dedicated server on S1DedicatedServers **1.1.8**, the IL2CPP server build, with MelonLoader 0.7.2, on Schedule I **0.4.8f10**. Don't have one yet? Start with the [S1DedicatedServers quick start](https://docs.s1servers.com/). Doorman is built for one game version and one mod release. After either one updates, wait for a new Doorman release or [build it yourself](#building). Until then the whitelist may not work, and anyone could join.
 
 1. Download `Doorman-v<version>.zip` from the [latest release](https://github.com/HumanGenome/Doorman/releases/latest).
 2. Copy `Mods/Doorman.dll` into the server's `Mods` folder, next to `DedicatedServerMod_Il2cpp_Server.dll`. `Doorman-LICENSE.txt` can go beside it.
